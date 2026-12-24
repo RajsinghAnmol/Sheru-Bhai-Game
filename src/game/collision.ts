@@ -23,6 +23,14 @@ export interface ColliderBox {
 export class NavigationWorld {
   public colliders: ColliderBox[] = [];
   private navBlocked = new Uint8Array(NAV_W * NAV_H);
+  private bfsCame = new Int32Array(NAV_W * NAV_H);
+  private bfsQueue = new Int32Array(NAV_W * NAV_H);
+  private static readonly DIRS: ReadonlyArray<readonly [number, number]> = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
 
   public clear() {
     this.colliders.length = 0;
@@ -98,7 +106,7 @@ export class NavigationWorld {
 
   public hasLOS(x1: number, z1: number, x2: number, z2: number, pad = 0): boolean {
     const dist = Math.hypot(x2 - x1, z2 - z1);
-    const steps = Math.max(1, Math.ceil(dist / 0.35));
+    const steps = Math.max(1, Math.ceil(dist / 0.42));
     for (let i = 1; i < steps; i++) {
       const t = i / steps;
       if (!this.pointClear(x1 + (x2 - x1) * t, z1 + (z2 - z1) * t, pad)) {
@@ -131,14 +139,19 @@ export class NavigationWorld {
     }
 
     const idx = (x: number, z: number) => z * NAV_W + x;
-    const came = new Int32Array(NAV_W * NAV_H).fill(-2);
-    const q: number[] = [idx(s.nx, s.nz)];
-    came[idx(s.nx, s.nz)] = -1;
-    let head = 0;
+    const came = this.bfsCame;
+    const q = this.bfsQueue;
+    came.fill(-2);
+
+    const startIdx = idx(s.nx, s.nz);
     const goalIdx = idx(gx, gz);
+    let head = 0;
+    let tail = 0;
+    q[tail++] = startIdx;
+    came[startIdx] = -1;
     let found = false;
 
-    while (head < q.length) {
+    while (head < tail) {
       const cur = q[head++];
       if (cur === goalIdx) {
         found = true;
@@ -146,20 +159,15 @@ export class NavigationWorld {
       }
       const cx = cur % NAV_W;
       const cz = (cur / NAV_W) | 0;
-      const dirs: Array<[number, number]> = [
-        [1, 0],
-        [-1, 0],
-        [0, 1],
-        [0, -1],
-      ];
-      for (const [dx, dz] of dirs) {
-        const nx = cx + dx;
-        const nz = cz + dz;
+      for (let d = 0; d < 4; d++) {
+        const dir = NavigationWorld.DIRS[d];
+        const nx = cx + dir[0];
+        const nz = cz + dir[1];
         if (nx < 0 || nz < 0 || nx >= NAV_W || nz >= NAV_H) continue;
-        const ni = idx(nx, nz);
+        const ni = nz * NAV_W + nx;
         if (!this.navBlocked[ni] && came[ni] === -2) {
           came[ni] = cur;
-          q.push(ni);
+          q[tail++] = ni;
         }
       }
     }
@@ -167,7 +175,7 @@ export class NavigationWorld {
     if (!found) return [];
     const raw: Array<{ x: number; z: number }> = [];
     let c = goalIdx;
-    while (c !== -1 && c !== idx(s.nx, s.nz)) {
+    while (c !== -1 && c !== startIdx) {
       raw.unshift(navToWorld(c % NAV_W, (c / NAV_W) | 0));
       c = came[c];
     }

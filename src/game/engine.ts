@@ -79,11 +79,15 @@ interface WardrobeDoorAnim {
   openAmt: number;
 }
 
-interface FlickerLamp {
-  light: THREE.PointLight;
+interface ChandelierNode {
+  x: number;
+  z: number;
+  color: number;
   baseIntensity: number;
   phase: number;
   speed: number;
+  halo: THREE.Sprite;
+  pool: THREE.Mesh;
 }
 
 interface MissionState {
@@ -115,6 +119,13 @@ function detectSoftwareGl(): boolean {
   }
 }
 
+function detectMobileDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+  const touch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+  return coarse || (touch && Math.min(window.innerWidth, window.innerHeight) < 900);
+}
+
 function lerpAngle(a: number, b: number, t: number): number {
   let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
   if (diff < -Math.PI) diff += Math.PI * 2;
@@ -134,6 +145,11 @@ export class SheruGameEngine {
   private onSnapshot: (snap: HudSnapshot) => void;
 
   private isSoftwareGl: boolean;
+  private isMobile: boolean;
+  private currentDpr = 1;
+  private frameTimeAvg = 16.6;
+  private dprCheckTimer = 0;
+  private minimapTimer = 0;
   private renderer: THREE.WebGLRenderer;
   private camera: THREE.PerspectiveCamera;
   private envMapTex: THREE.Texture;
@@ -162,17 +178,19 @@ export class SheruGameEngine {
   private ambientLight!: THREE.AmbientLight;
   private torchGroup!: THREE.Group;
   private torchCore!: THREE.SpotLight;
-  private torchSpill!: THREE.SpotLight;
   private torchConeMesh!: THREE.Mesh;
   private camRigGroup!: THREE.Group;
   private camFlashMat!: THREE.MeshStandardMaterial;
   private dustPoints!: THREE.Points;
-  private poolWaterMat!: THREE.MeshPhysicalMaterial;
+  private poolWaterMat!: THREE.MeshStandardMaterial;
   private gateLeftMesh!: THREE.Mesh;
   private gateRightMesh!: THREE.Mesh;
   private gateMat!: THREE.MeshStandardMaterial;
   private gateLight!: THREE.PointLight;
-  private flickerLamps: FlickerLamp[] = [];
+  private gateHalo!: THREE.Sprite;
+  private chandeliers: ChandelierNode[] = [];
+  private pooledLights: THREE.PointLight[] = [];
+  private lampScratch: Array<{ node: ChandelierNode; d2: number }> = [];
   private wardrobeDoors: WardrobeDoorAnim[] = [];
   private interactables: InteractableItem[] = [];
 
@@ -218,10 +236,15 @@ export class SheruGameEngine {
     x: 0,
     y: 1.74,
     z: 0,
+    vx: 0,
+    vz: 0,
     yaw: 0,
     pitch: 0,
+    roll: 0,
     aimYaw: 0,
     aimPitch: 0,
+    lookVelYaw: 0,
+    lookVelPitch: 0,
     stamina: 100,
     torchOn: true,
     flashCd: 0,
@@ -229,6 +252,7 @@ export class SheruGameEngine {
     hiding: false,
     hideSpot: null as WardrobeDef | null,
     bob: 0,
+    bobAmt: 0,
     stepT: 0,
   };
 
@@ -273,20 +297,30 @@ export class SheruGameEngine {
     this.container = container;
     this.onSnapshot = onSnapshot;
     this.isSoftwareGl = detectSoftwareGl();
+    this.isMobile = detectMobileDevice();
+    // Default to Fast Smooth mode on phones so gameplay stays locked near 60fps; Ultra on desktop
+    this.highGfx = !this.isMobile;
+    this.currentDpr = this.isSoftwareGl
+      ? 1
+      : this.isMobile
+      ? Math.min(window.devicePixelRatio || 1, 1.2)
+      : Math.min(window.devicePixelRatio || 1, 1.75);
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: !this.isSoftwareGl && !this.isMobile,
       powerPreference: 'high-performance',
+      stencil: false,
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.toneMappingExposure = 1.18;
+    this.renderer.setPixelRatio(this.currentDpr);
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.enabled = this.highGfx && !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
-    this.maxAniso = Math.min(16, this.renderer.capabilities.getMaxAnisotropy());
+    const hwAniso = this.renderer.capabilities.getMaxAnisotropy();
+    this.maxAniso = this.isMobile ? Math.min(4, hwAniso) : Math.min(8, hwAniso);
     container.appendChild(this.renderer.domElement);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -297,11 +331,11 @@ export class SheruGameEngine {
       44,
       (container.clientWidth || window.innerWidth) / Math.max(1, container.clientHeight || window.innerHeight),
       0.1,
-      125
+      85
     );
     this.camera.rotation.order = 'YXZ';
 
-    this.sheruTex = createSheruTextures(this.maxAniso);
+    this.sheruTex = createSheruTextures();
 
     this.showcaseScene = new THREE.Scene();
     this.gameScene = new THREE.Scene();
@@ -484,8 +518,9 @@ export class SheruGameEngine {
       return;
     }
     if (this.mode !== 'playing') return;
-    this.player.yaw -= dx * 0.0055;
-    this.player.pitch = Math.max(-1.22, Math.min(1.22, this.player.pitch - dy * 0.005));
+    // Responsive mobile look with subtle glide inertia
+    this.player.lookVelYaw -= dx * 0.0048;
+    this.player.lookVelPitch -= dy * 0.004;
   }
 
   public setMobileSprint(active: boolean) {
@@ -498,20 +533,20 @@ export class SheruGameEngine {
     s.fog = new THREE.FogExp2(0x070506, 0.095);
     s.environment = this.envMapTex;
 
-    const marble = makeMarbleMaps(this.maxAniso);
+    const marble = makeMarbleMaps(this.maxAniso, this.isMobile);
     const floor = new THREE.Mesh(
-      new THREE.CircleGeometry(14, 48),
+      new THREE.CircleGeometry(14, this.isMobile ? 32 : 48),
       new THREE.MeshStandardMaterial({
         map: marble.map,
         normalMap: marble.normalMap,
-        roughness: 0.22,
+        roughness: 0.24,
         metalness: 0.16,
       })
     );
     floor.rotation.x = -Math.PI / 2;
     s.add(floor);
 
-    const carpet = makeCarpetMaps(this.maxAniso);
+    const carpet = makeCarpetMaps(this.maxAniso, this.isMobile);
     const runner = new THREE.Mesh(
       new THREE.PlaneGeometry(3.2, 12),
       new THREE.MeshStandardMaterial({ map: carpet.map, roughness: 0.88 })
@@ -528,24 +563,25 @@ export class SheruGameEngine {
     });
     for (const px of [-2.4, 2.4]) {
       for (const pz of [-2.6, -5.8]) {
-        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 5.2, 16), pillarMat);
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 5.2, 12), pillarMat);
         col.position.set(px, 2.6, pz);
         s.add(col);
       }
     }
 
-    s.add(new THREE.HemisphereLight(0x8892a8, 0x1a0c0a, 0.28));
-    this.showcaseLight = new THREE.PointLight(0xffcf78, 3.2, 14);
+    s.add(new THREE.HemisphereLight(0x8892a8, 0x1a0c0a, 0.36));
+    this.showcaseLight = new THREE.PointLight(0xffcf78, 3.4, 14);
     this.showcaseLight.position.set(0.4, 3.6, 2.2);
     s.add(this.showcaseLight);
 
-    const backRim = new THREE.PointLight(0xcc1a12, 3.4, 10);
+    const backRim = new THREE.PointLight(0xcc1a12, 3.6, 10);
     backRim.position.set(0, 2.5, -2.1);
     s.add(backRim);
 
     // Floating dust embers in menu corridor
-    const dPos = new Float32Array(220 * 3);
-    for (let i = 0; i < 220; i++) {
+    const emberCount = this.isMobile ? 90 : 180;
+    const dPos = new Float32Array(emberCount * 3);
+    for (let i = 0; i < emberCount; i++) {
       dPos[i * 3] = (Math.random() - 0.5) * 9;
       dPos[i * 3 + 1] = 0.3 + Math.random() * 4.2;
       dPos[i * 3 + 2] = -5 + Math.random() * 8;
@@ -559,12 +595,12 @@ export class SheruGameEngine {
     s.add(this.showcaseDust);
 
     // Exact photorealistic multi-angle Sheru Bhai (front / boss walk / side / back / horror lunge!)
-    this.showcaseSheru = createSheruCharacter(this.sheruTex.contactShadow, this.maxAniso);
+    this.showcaseSheru = createSheruCharacter(this.sheruTex.contactShadow, this.maxAniso, this.isMobile);
     this.showcaseSheru.group.position.set(0, 0.015, 0);
     s.add(this.showcaseSheru.group);
 
     // Extra subtle front fill so the white mane strands, gold chain & aviators pop sharply
-    const faceFill = new THREE.PointLight(0xffe6ba, 2.2, 10);
+    const faceFill = new THREE.PointLight(0xffe6ba, 2.3, 10);
     faceFill.position.set(-1.6, 2.35, 3.1);
     s.add(faceFill);
   }
@@ -604,7 +640,7 @@ export class SheruGameEngine {
     const canvasMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(1.56, 1.82),
       new THREE.MeshStandardMaterial({
-        map: makeArtPaintingTex(title, bg1, bg2, motif, this.maxAniso),
+        map: makeArtPaintingTex(title, bg1, bg2, motif, this.maxAniso, this.isMobile),
         roughness: 0.45,
         metalness: 0.04,
       })
@@ -621,60 +657,57 @@ export class SheruGameEngine {
 
   private buildGameScene() {
     this.nav.clear();
-    this.flickerLamps = [];
+    this.chandeliers = [];
+    this.pooledLights = [];
     const s = this.gameScene;
-    s.background = new THREE.Color(0x030203);
-    s.fog = new THREE.FogExp2(0x030203, FOG_DENSITY);
+    s.background = new THREE.Color(0x040304);
+    s.fog = new THREE.FogExp2(0x040304, FOG_DENSITY);
     s.environment = this.envMapTex;
 
-    // Genuinely dark oppressive horror lighting (like mankiraat.com!)
-    this.ambientLight = new THREE.AmbientLight(0x9cb0c9, 0.095);
+    // Rich dark oppressive horror lighting with clear silhouette readability
+    this.ambientLight = new THREE.AmbientLight(0xa4b8d0, 0.16);
     s.add(this.ambientLight);
-    s.add(new THREE.HemisphereLight(0x3a4254, 0x0b0706, 0.11));
+    s.add(new THREE.HemisphereLight(0x465169, 0x160b09, 0.18));
 
-    // Tight intense handheld tactical flashlight
+    // Single high-impact tactical flashlight (wide soft penumbra replaces 2nd SpotLight = 2x faster on mobile!)
     this.torchGroup = new THREE.Group();
     s.add(this.torchGroup);
 
-    this.torchCore = new THREE.SpotLight(0xfff5dc, 5.2, 40, Math.PI / 6.8, 0.42, 1.15);
-    this.torchCore.castShadow = !this.isSoftwareGl;
-    this.torchCore.shadow.mapSize.set(2048, 2048);
-    this.torchCore.shadow.bias = -0.0003;
+    this.torchCore = new THREE.SpotLight(0xfff4d6, 7.6, 36, Math.PI / 4.2, 0.62, 1.1);
+    this.torchCore.castShadow = this.highGfx && !this.isSoftwareGl;
+    this.torchCore.shadow.mapSize.set(1024, 1024);
+    this.torchCore.shadow.bias = -0.0004;
+    this.torchCore.shadow.normalBias = 0.025;
     this.torchCore.shadow.camera.near = 0.3;
-    this.torchCore.position.set(-0.24, -0.18, -0.25);
-    this.torchCore.target.position.set(-0.06, -0.12, -12);
+    this.torchCore.shadow.camera.far = 34;
+    this.torchCore.position.set(-0.22, -0.17, -0.22);
+    this.torchCore.target.position.set(-0.04, -0.12, -12);
     this.torchGroup.add(this.torchCore);
     this.torchGroup.add(this.torchCore.target);
 
-    this.torchSpill = new THREE.SpotLight(0xffdba0, 1.8, 22, Math.PI / 2.2, 0.88, 1.4);
-    this.torchSpill.position.set(-0.24, -0.18, -0.25);
-    this.torchSpill.target.position.set(-0.06, -0.12, -10);
-    this.torchGroup.add(this.torchSpill);
-    this.torchGroup.add(this.torchSpill.target);
-
-    const beamGeo = new THREE.CylinderGeometry(0.032, 1.42, 9.2, 20, 1, true);
-    beamGeo.translate(0, -4.6, 0);
+    const beamGeo = new THREE.CylinderGeometry(0.035, 1.55, 8.8, this.isMobile ? 12 : 18, 1, true);
+    beamGeo.translate(0, -4.4, 0);
     beamGeo.rotateX(Math.PI / 2);
     this.torchConeMesh = new THREE.Mesh(
       beamGeo,
       new THREE.MeshBasicMaterial({
-        color: 0xfff0c4,
+        color: 0xffefc2,
         transparent: true,
-        opacity: 0.055,
+        opacity: 0.06,
         depthWrite: false,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
       })
     );
-    this.torchConeMesh.position.set(-0.24, -0.18, -0.35);
+    this.torchConeMesh.position.set(-0.22, -0.17, -0.35);
     this.torchGroup.add(this.torchConeMesh);
 
-    const gunMetal = new THREE.MeshStandardMaterial({ color: 0x16181c, roughness: 0.3, metalness: 0.88 });
-    const goldMat = new THREE.MeshPhysicalMaterial({
-      color: 0xf0be42,
-      roughness: 0.16,
-      metalness: 0.96,
-      envMapIntensity: 1.5,
+    const gunMetal = new THREE.MeshStandardMaterial({ color: 0x16181c, roughness: 0.28, metalness: 0.88 });
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: 0xf4c447,
+      roughness: 0.18,
+      metalness: 0.94,
+      envMapIntensity: 1.45,
     });
 
     const flBody = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.024, 0.24, 16), gunMetal);
@@ -695,18 +728,18 @@ export class SheruGameEngine {
 
     // Handheld DSLR Camera Rig (Right Hand)
     this.camRigGroup = new THREE.Group();
-    const lensMat = new THREE.MeshPhysicalMaterial({
+    const lensMat = new THREE.MeshStandardMaterial({
       color: 0x070709,
-      roughness: 0.06,
-      metalness: 0.9,
-      clearcoat: 1.0,
+      roughness: 0.08,
+      metalness: 0.92,
+      envMapIntensity: 1.5,
     });
     this.camRigGroup.add(new THREE.Mesh(new THREE.BoxGeometry(0.175, 0.112, 0.105), gunMetal));
-    const cLens = new THREE.Mesh(new THREE.CylinderGeometry(0.043, 0.047, 0.115, 20), lensMat);
+    const cLens = new THREE.Mesh(new THREE.CylinderGeometry(0.043, 0.047, 0.115, 16), lensMat);
     cLens.rotation.x = Math.PI / 2;
     cLens.position.set(0, -0.01, -0.088);
     this.camRigGroup.add(cLens);
-    const cRing = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.0055, 8, 22), goldMat);
+    const cRing = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.0055, 6, 18), goldMat);
     cRing.position.set(0, -0.01, -0.142);
     this.camRigGroup.add(cRing);
     this.camFlashMat = new THREE.MeshStandardMaterial({
@@ -722,14 +755,14 @@ export class SheruGameEngine {
     s.add(this.camera);
 
     // Calacatta Gold Marble Floor & Dark Coffered Ceiling
-    const marble = makeMarbleMaps(this.maxAniso);
+    const marble = makeMarbleMaps(this.maxAniso, this.isMobile);
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(GRID_W * 4.5, GRID_H * 4.5),
       new THREE.MeshStandardMaterial({
         map: marble.map,
         normalMap: marble.normalMap,
         roughnessMap: marble.roughnessMap,
-        normalScale: new THREE.Vector2(0.42, 0.42),
+        normalScale: new THREE.Vector2(0.45, 0.45),
         roughness: 0.28,
         metalness: 0.18,
       })
@@ -740,19 +773,19 @@ export class SheruGameEngine {
 
     const ceil = new THREE.Mesh(
       new THREE.PlaneGeometry(GRID_W * 4.5, GRID_H * 4.5),
-      new THREE.MeshStandardMaterial({ color: 0x0d0908, roughness: 0.9 })
+      new THREE.MeshStandardMaterial({ color: 0x0e0a09, roughness: 0.9 })
     );
     ceil.rotation.x = Math.PI / 2;
     ceil.position.y = 4.8;
     s.add(ceil);
 
     // Blood-Crimson Persian Carpet Runners
-    const carpetMaps = makeCarpetMaps(this.maxAniso);
+    const carpetMaps = makeCarpetMaps(this.maxAniso, this.isMobile);
     const carpetMat = new THREE.MeshStandardMaterial({
       map: carpetMaps.map,
       normalMap: carpetMaps.normalMap,
-      normalScale: new THREE.Vector2(0.65, 0.65),
-      roughness: 0.9,
+      normalScale: new THREE.Vector2(0.6, 0.6),
+      roughness: 0.88,
       polygonOffset: true,
       polygonOffsetFactor: -1,
     });
@@ -773,12 +806,12 @@ export class SheruGameEngine {
     addCarpet(gridToWorld(21, 9).x, gridToWorld(21, 9).z, 6.5, 9.0);
 
     // Instanced Wainscoting Walls + Gold Baseboard
-    const wallMaps = makeWallMaps(this.maxAniso);
+    const wallMaps = makeWallMaps(this.maxAniso, this.isMobile);
     const wallMat = new THREE.MeshStandardMaterial({
       map: wallMaps.map,
       normalMap: wallMaps.normalMap,
       normalScale: new THREE.Vector2(0.75, 0.75),
-      roughness: 0.72,
+      roughness: 0.68,
     });
     let wallCount = 0;
     for (let tz = 0; tz < GRID_H; tz++) {
@@ -826,15 +859,53 @@ export class SheruGameEngine {
     this.addFramedPainting(gridToWorld(19, 8).x - halfT, 2.55, gridToWorld(19, 8).z, -Math.PI / 2, 'ROYAL HILL', '#1c0b0e', '#080405', 'moon', goldMat);
     this.addFramedPainting(gridToWorld(5, 14).x + halfT, 2.55, gridToWorld(5, 14).z, Math.PI / 2, 'THE BOSS', '#23160d', '#0a0704', 'lion', goldMat);
 
-    // Dim Flickering Haunted Crystal Chandeliers
+    // Pooled Dynamic Chandelier Lights (3 moving PBR lights instead of 13 permanent = HUGE mobile FPS gain!)
+    const poolCount = 3;
+    for (let i = 0; i < poolCount; i++) {
+      const pl = new THREE.PointLight(0xffb755, 0, 17);
+      s.add(pl);
+      this.pooledLights.push(pl);
+    }
+
     const coneMat = new THREE.MeshBasicMaterial({
       color: 0xffb366,
       transparent: true,
-      opacity: 0.032,
+      opacity: 0.042,
       depthWrite: false,
       side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
     });
-    const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffd58a });
+    const crimsonConeMat = new THREE.MeshBasicMaterial({
+      color: 0xef4444,
+      transparent: true,
+      opacity: 0.048,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const warmPoolMat = new THREE.MeshBasicMaterial({
+      map: this.sheruTex.floorPool,
+      color: 0xffb454,
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const crimsonPoolMat = new THREE.MeshBasicMaterial({
+      map: this.sheruTex.floorPool,
+      color: 0xdc2626,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffe29e });
+    const bloodBulbMat = new THREE.MeshBasicMaterial({ color: 0xff6b6b });
+    const torusGeo = new THREE.TorusGeometry(0.7, 0.05, 6, 16);
+    const bulbGeo = new THREE.SphereGeometry(0.16, 8, 6);
+    const coneGeo = new THREE.ConeGeometry(2.5, 3.85, 12, 1, true);
+    const floorPoolGeo = new THREE.PlaneGeometry(7.6, 7.6);
+
     const lampCoords: Array<[number, number]> = [
       [12, 12], [12, 21], [12, 3], [2.5, 2.5], [21.5, 2.5],
       [2.5, 9], [21.5, 9], [2.5, 15], [21.5, 15], [2.5, 21],
@@ -843,32 +914,56 @@ export class SheruGameEngine {
     lampCoords.forEach(([cx, cz], idx) => {
       const p = gridToWorld(cx, cz);
       const isBloodRoom = idx === 0 || idx === 3;
-      const baseIntensity = isBloodRoom ? 0.95 : 0.48;
-      const pl = new THREE.PointLight(isBloodRoom ? 0xb91c1c : 0xffb755, baseIntensity, 16);
-      pl.position.set(p.x, 4.05, p.z);
-      s.add(pl);
-      this.flickerLamps.push({
-        light: pl,
-        baseIntensity,
-        phase: idx * 1.73,
-        speed: 3.5 + (idx % 4) * 1.9,
-      });
+      const color = isBloodRoom ? 0xdc2626 : 0xffb755;
+      const baseIntensity = isBloodRoom ? 1.85 : 1.05;
 
-      const ch = new THREE.Mesh(new THREE.TorusGeometry(0.7, 0.05, 8, 22), goldMat);
+      const ch = new THREE.Mesh(torusGeo, goldMat);
       ch.rotation.x = Math.PI / 2;
       ch.position.set(p.x, 4.28, p.z);
       s.add(ch);
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), bulbMat);
+      const bulb = new THREE.Mesh(bulbGeo, isBloodRoom ? bloodBulbMat : bulbMat);
       bulb.position.set(p.x, 4.18, p.z);
       s.add(bulb);
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(2.4, 3.8, 16, 1, true), coneMat);
+      const cone = new THREE.Mesh(coneGeo, isBloodRoom ? crimsonConeMat : coneMat);
       cone.position.set(p.x, 2.22, p.z);
       s.add(cone);
+
+      // Zero-cost bloom halo sprite around every chandelier
+      const haloMat = new THREE.SpriteMaterial({
+        map: this.sheruTex.glowHalo,
+        color,
+        transparent: true,
+        opacity: isBloodRoom ? 0.52 : 0.44,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const halo = new THREE.Sprite(haloMat);
+      halo.scale.set(2.5, 2.5, 1);
+      halo.position.set(p.x, 4.14, p.z);
+      s.add(halo);
+
+      // Baked glowing light pool directly on the marble beneath every chandelier
+      const pool = new THREE.Mesh(floorPoolGeo, isBloodRoom ? crimsonPoolMat : warmPoolMat);
+      pool.rotation.x = -Math.PI / 2;
+      pool.position.set(p.x, 0.032, p.z);
+      s.add(pool);
+
+      this.chandeliers.push({
+        x: p.x,
+        z: p.z,
+        color,
+        baseIntensity,
+        phase: idx * 1.73,
+        speed: 3.5 + (idx % 4) * 1.9,
+        halo,
+        pool,
+      });
     });
 
     // Floating Atmospheric Dust Motes
-    const dPos = new Float32Array(420 * 3);
-    for (let i = 0; i < 420; i++) {
+    const dustCount = this.isMobile ? 140 : 340;
+    const dPos = new Float32Array(dustCount * 3);
+    for (let i = 0; i < dustCount; i++) {
       dPos[i * 3] = (Math.random() - 0.5) * GRID_W * 4.5 * 0.88;
       dPos[i * 3 + 1] = 0.4 + Math.random() * 3.9;
       dPos[i * 3 + 2] = (Math.random() - 0.5) * GRID_H * 4.5 * 0.88;
@@ -877,7 +972,7 @@ export class SheruGameEngine {
     dGeo.setAttribute('position', new THREE.BufferAttribute(dPos, 3));
     this.dustPoints = new THREE.Points(
       dGeo,
-      new THREE.PointsMaterial({ color: 0xe6c896, size: 0.06, transparent: true, opacity: 0.36 })
+      new THREE.PointsMaterial({ color: 0xe6c896, size: 0.06, transparent: true, opacity: 0.4 })
     );
     s.add(this.dustPoints);
 
@@ -912,7 +1007,7 @@ export class SheruGameEngine {
     const shrineFrame = new THREE.Mesh(new THREE.BoxGeometry(1.75, 2.25, 0.16), goldMat);
     shrineFrame.position.set(hall.x, 2.4, hall.z);
     s.add(shrineFrame);
-    const shrineTex = makeArtPaintingTex('SHERU MAHAL', '#2a0909', '#080404', 'lion', this.maxAniso);
+    const shrineTex = makeArtPaintingTex('SHERU MAHAL', '#2a0909', '#080404', 'lion', this.maxAniso, this.isMobile);
     const shrineArtMat = new THREE.MeshStandardMaterial({ map: shrineTex, roughness: 0.4 });
     const shrineFront = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.98), shrineArtMat);
     shrineFront.position.set(hall.x, 2.4, hall.z + 0.09);
@@ -923,7 +1018,7 @@ export class SheruGameEngine {
     this.nav.addCollider(hall.x, hall.z, 1.35, 1.35);
 
     // Royal Banquet Table
-    const wood = makeWoodMaps(this.maxAniso);
+    const wood = makeWoodMaps(this.maxAniso, this.isMobile);
     const woodMat = new THREE.MeshStandardMaterial({ map: wood.map, normalMap: wood.normalMap, roughness: 0.5 });
     const banq = gridToWorld(12, 2.5);
     const bTable = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.92, 1.65), woodMat);
@@ -931,34 +1026,36 @@ export class SheruGameEngine {
     s.add(bTable);
     this.nav.addCollider(banq.x, banq.z, 3.5, 0.92);
 
-    // Clearcoated White & Gold Hypercar in Showroom
+    // Sleek White & Gold Hypercar in Showroom
     const show = gridToWorld(2.3, 9.2);
     const carBase = new THREE.Mesh(
-      new THREE.CylinderGeometry(2.65, 2.75, 0.16, 36),
+      new THREE.CylinderGeometry(2.65, 2.75, 0.16, 24),
       new THREE.MeshStandardMaterial({ color: 0x141518, roughness: 0.25, metalness: 0.35 })
     );
     carBase.position.set(show.x, 0.08, show.z);
     s.add(carBase);
-    const carPaint = new THREE.MeshPhysicalMaterial({
-      color: 0xf4f0e8,
-      roughness: 0.1,
-      metalness: 0.24,
-      clearcoat: 1.0,
+    const carPaint = new THREE.MeshStandardMaterial({
+      color: 0xf6f2e8,
+      roughness: 0.14,
+      metalness: 0.32,
+      envMapIntensity: 1.4,
     });
     const carBody = new THREE.Mesh(new THREE.BoxGeometry(2.08, 0.56, 4.18), carPaint);
     carBody.position.set(show.x, 0.58, show.z);
     s.add(carBody);
     const carCabin = new THREE.Mesh(
       new THREE.BoxGeometry(1.56, 0.48, 2.02),
-      new THREE.MeshPhysicalMaterial({ color: 0x090b10, roughness: 0.05, metalness: 0.9, clearcoat: 1.0 })
+      new THREE.MeshStandardMaterial({ color: 0x090b10, roughness: 0.08, metalness: 0.92, envMapIntensity: 1.6 })
     );
     carCabin.position.set(show.x, 1.06, show.z - 0.12);
     s.add(carCabin);
     const carSpoiler = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.08, 0.38), goldMat);
     carSpoiler.position.set(show.x, 1.08, show.z - 1.88);
     s.add(carSpoiler);
+    const wheelGeo = new THREE.CylinderGeometry(0.39, 0.39, 0.28, 12);
+    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x111114 });
     for (const [wx, wz] of [[-1.06, -1.32], [1.06, -1.32], [-1.06, 1.32], [1.06, 1.32]]) {
-      const wh = new THREE.Mesh(new THREE.CylinderGeometry(0.39, 0.39, 0.28, 18), new THREE.MeshStandardMaterial({ color: 0x111114 }));
+      const wh = new THREE.Mesh(wheelGeo, wheelMat);
       wh.rotation.z = Math.PI / 2;
       wh.position.set(show.x + wx, 0.44, show.z + wz);
       s.add(wh);
@@ -1015,13 +1112,13 @@ export class SheruGameEngine {
     const poolRim = new THREE.Mesh(new THREE.BoxGeometry(5.65, 0.14, 5.65), pillarMat);
     poolRim.position.set(poolPos.x, 0.07, poolPos.z);
     s.add(poolRim);
-    this.poolWaterMat = new THREE.MeshPhysicalMaterial({
+    this.poolWaterMat = new THREE.MeshStandardMaterial({
       color: 0x0c4a6e,
       emissive: 0x0369a1,
-      emissiveIntensity: 0.35,
-      roughness: 0.06,
-      metalness: 0.2,
-      clearcoat: 1.0,
+      emissiveIntensity: 0.42,
+      roughness: 0.08,
+      metalness: 0.35,
+      envMapIntensity: 1.5,
     });
     const poolWater = new THREE.Mesh(new THREE.PlaneGeometry(5.15, 5.15), this.poolWaterMat);
     poolWater.rotation.x = -Math.PI / 2;
@@ -1083,15 +1180,28 @@ export class SheruGameEngine {
     this.gateRightMesh = new THREE.Mesh(new THREE.BoxGeometry(2.15, 4.2, 0.32), this.gateMat);
     this.gateRightMesh.position.set(gPos.x + 1.075, 2.1, gPos.z + 1.95);
     s.add(this.gateRightMesh);
-    this.gateLight = new THREE.PointLight(0xef4444, 1.8, 14);
+    this.gateLight = new THREE.PointLight(0xef4444, 2.2, 14);
     this.gateLight.position.set(gPos.x, 3.2, gPos.z + 0.6);
     s.add(this.gateLight);
+    this.gateHalo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: this.sheruTex.glowHalo,
+        color: 0xef4444,
+        transparent: true,
+        opacity: 0.65,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    this.gateHalo.scale.set(4.6, 4.6, 1);
+    this.gateHalo.position.set(gPos.x, 2.8, gPos.z + 0.9);
+    s.add(this.gateHalo);
     this.nav.addCollider(gPos.x, gPos.z + 1.95, 2.25, 0.28, true);
 
     this.nav.bakeNavGrid();
 
     // Exact photorealistic multi-angle Sheru Bhai actor with real boss walk & horror lunge
-    this.sheru.actor = createSheruCharacter(this.sheruTex.contactShadow, this.maxAniso);
+    this.sheru.actor = createSheruCharacter(this.sheruTex.contactShadow, this.maxAniso, this.isMobile);
     s.add(this.sheru.actor.group);
   }
 
@@ -1106,24 +1216,50 @@ export class SheruGameEngine {
     grp.position.set(w.x, 1.25, w.z);
 
     const gem = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.38, 0),
+      new THREE.OctahedronGeometry(0.4, 0),
       new THREE.MeshStandardMaterial({
         color,
         emissive: color,
-        emissiveIntensity: 0.85,
-        metalness: 0.78,
-        roughness: 0.16,
+        emissiveIntensity: 1.05,
+        metalness: 0.82,
+        roughness: 0.14,
       })
     );
     const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(0.58, 0.036, 8, 28),
+      new THREE.TorusGeometry(0.62, 0.04, 6, 20),
       new THREE.MeshBasicMaterial({ color })
     );
     ring.rotation.x = Math.PI / 2;
     ring.position.y = -0.95;
 
-    const beacon = new THREE.PointLight(color, 1.15, 7.5);
-    grp.add(gem, ring, beacon);
+    // Zero-cost bloom halo + luminous floor pool instead of expensive per-item PointLight!
+    const halo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: this.sheruTex.glowHalo,
+        color,
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    halo.scale.set(2.15, 2.15, 1);
+
+    const floorGlow = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.2, 3.2),
+      new THREE.MeshBasicMaterial({
+        map: this.sheruTex.floorPool,
+        color,
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    floorGlow.rotation.x = -Math.PI / 2;
+    floorGlow.position.y = -1.21;
+
+    grp.add(gem, ring, halo, floorGlow);
     this.gameScene.add(grp);
     this.interactables.push({ x: w.x, z: w.z, tx, tz, label, type, mesh: grp, done: false });
   }
@@ -1134,6 +1270,7 @@ export class SheruGameEngine {
     this.gateMat.color.setHex(0x7f1d1d);
     this.gateMat.emissive.setHex(0x450a0a);
     this.gateLight.color.setHex(0xef4444);
+    (this.gateHalo.material as THREE.SpriteMaterial).color.setHex(0xef4444);
     this.gateLeftMesh.position.x = gPos.x - 1.075;
     this.gateRightMesh.position.x = gPos.x + 1.075;
 
@@ -1262,21 +1399,26 @@ export class SheruGameEngine {
     const sp = gridToWorld(12, 21);
     this.player.x = sp.x;
     this.player.z = sp.z;
+    this.player.vx = 0;
+    this.player.vz = 0;
     this.player.y = 1.74;
     this.player.yaw = 0;
     this.player.pitch = 0;
+    this.player.roll = 0;
     this.player.aimYaw = 0;
     this.player.aimPitch = 0;
+    this.player.lookVelYaw = 0;
+    this.player.lookVelPitch = 0;
     this.player.stamina = 100;
     this.player.flashCd = 0;
     this.player.flashAnim = 0;
     this.player.hiding = false;
     this.player.hideSpot = null;
+    this.player.bobAmt = 0;
     this.player.torchOn = true;
 
     this.torchGroup.visible = true;
-    this.torchCore.intensity = 5.2;
-    this.torchSpill.intensity = 1.8;
+    this.torchCore.intensity = 7.6;
     this.torchConeMesh.visible = true;
     this.camRigGroup.visible = true;
 
@@ -1330,7 +1472,8 @@ export class SheruGameEngine {
 
   public setBrightness(val: number) {
     this.brightness = val;
-    this.ambientLight.intensity = 0.095 * (val / 100);
+    this.ambientLight.intensity = 0.16 * (val / 100);
+    this.renderer.toneMappingExposure = 1.18 * (0.85 + 0.15 * (val / 100));
     this.emitSnapshot();
   }
 
@@ -1338,6 +1481,13 @@ export class SheruGameEngine {
     this.highGfx = !this.highGfx;
     this.renderer.shadowMap.enabled = this.highGfx && !this.isSoftwareGl;
     this.torchCore.castShadow = this.highGfx && !this.isSoftwareGl;
+    const targetDpr = this.isSoftwareGl
+      ? 1
+      : this.highGfx
+      ? Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.5 : 1.75)
+      : Math.min(window.devicePixelRatio || 1, 1.0);
+    this.currentDpr = targetDpr;
+    this.renderer.setPixelRatio(this.currentDpr);
     this.emitSnapshot();
   }
 
@@ -1458,6 +1608,7 @@ export class SheruGameEngine {
     this.gateMat.color.setHex(0x16a34a);
     this.gateMat.emissive.setHex(0x064e3b);
     this.gateLight.color.setHex(0x22c55e);
+    (this.gateHalo.material as THREE.SpriteMaterial).color.setHex(0x22c55e);
   }
 
   private doneItem(it: InteractableItem) {
@@ -1753,11 +1904,53 @@ export class SheruGameEngine {
       this.camFlashMat.emissiveIntensity =
         this.player.flashAnim > 0 ? 4.8 : this.player.flashCd === 0 ? 0.55 : 0.05;
 
-      // Flickering decaying chandeliers
-      for (const fl of this.flickerLamps) {
-        const wave = Math.sin(this.elapsed * fl.speed + fl.phase);
-        const sputter = Math.random() > 0.985 ? 0.2 : 1.0;
-        fl.light.intensity = fl.baseIntensity * (0.78 + wave * 0.22) * sputter;
+      // Adaptive mobile resolution governor — keeps phones smooth even during heavy chases!
+      if (!this.isSoftwareGl && this.isMobile) {
+        this.frameTimeAvg += (dt * 1000 - this.frameTimeAvg) * 0.08;
+        this.dprCheckTimer += dt;
+        if (this.dprCheckTimer > 1.5) {
+          this.dprCheckTimer = 0;
+          if (this.frameTimeAvg > 31 && this.currentDpr > 0.85) {
+            this.currentDpr = Math.max(0.8, this.currentDpr - 0.15);
+            this.renderer.setPixelRatio(this.currentDpr);
+          } else if (this.frameTimeAvg < 18 && this.currentDpr < 1.2) {
+            this.currentDpr = Math.min(1.2, this.currentDpr + 0.1);
+            this.renderer.setPixelRatio(this.currentDpr);
+          }
+        }
+      }
+
+      // Smart 3-Light Chandelier Pool: pick the 3 nearest chandeliers around the player
+      if (this.lampScratch.length !== this.chandeliers.length) {
+        this.lampScratch = this.chandeliers.map((node) => ({ node, d2: 0 }));
+      }
+      for (let i = 0; i < this.lampScratch.length; i++) {
+        const n = this.lampScratch[i].node;
+        const dx = n.x - this.player.x;
+        const dz = n.z - this.player.z;
+        this.lampScratch[i].d2 = dx * dx + dz * dz;
+      }
+      this.lampScratch.sort((a, b) => a.d2 - b.d2);
+      for (let i = 0; i < this.pooledLights.length; i++) {
+        const pl = this.pooledLights[i];
+        const entry = this.lampScratch[i];
+        if (entry) {
+          const fl = entry.node;
+          const wave = Math.sin(this.elapsed * fl.speed + fl.phase);
+          const sputter = Math.random() > 0.99 ? 0.28 : 1.0;
+          pl.color.setHex(fl.color);
+          pl.position.set(fl.x, 4.05, fl.z);
+          pl.intensity = fl.baseIntensity * (0.82 + wave * 0.18) * sputter;
+        }
+      }
+
+      // Smooth touch-look glide inertia
+      if (Math.abs(this.player.lookVelYaw) > 0.0001 || Math.abs(this.player.lookVelPitch) > 0.0001) {
+        this.player.yaw += this.player.lookVelYaw;
+        this.player.pitch = Math.max(-1.2, Math.min(1.2, this.player.pitch + this.player.lookVelPitch));
+        const dampLook = Math.exp(-18 * dt);
+        this.player.lookVelYaw *= dampLook;
+        this.player.lookVelPitch *= dampLook;
       }
 
       let mx = 0; let mz = 0;
@@ -1766,56 +1959,83 @@ export class SheruGameEngine {
         if (this.keys.has('s') || this.keys.has('arrowdown')) mz += 1;
         if (this.keys.has('a') || this.keys.has('arrowleft')) mx -= 1;
         if (this.keys.has('d') || this.keys.has('arrowright')) mx += 1;
-        if (Math.abs(this.joyDx) > 0.06 || Math.abs(this.joyDy) > 0.06) {
+        if (Math.abs(this.joyDx) > 0.04 || Math.abs(this.joyDy) > 0.04) {
           mx += this.joyDx;
           mz += this.joyDy;
         }
       }
 
-      const moving = Math.hypot(mx, mz) > 0.08;
+      const rawMag = Math.hypot(mx, mz);
+      const moving = rawMag > 0.06;
       const wantsSprint = this.keys.has('shift') || this.mobileSprint;
       const sprinting = wantsSprint && moving && this.player.stamina > 3;
       this.player.stamina = sprinting
-        ? Math.max(0, this.player.stamina - 28 * dt)
-        : Math.min(100, this.player.stamina + 16 * dt);
+        ? Math.max(0, this.player.stamina - 26 * dt)
+        : Math.min(100, this.player.stamina + 18 * dt);
 
       // Subtle dynamic FOV punch while sprinting
-      const targetFov = sprinting ? 80 : 74;
-      if (Math.abs(this.camera.fov - targetFov) > 0.1) {
-        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 7, dt);
+      const targetFov = sprinting ? 81 : 74;
+      if (Math.abs(this.camera.fov - targetFov) > 0.08) {
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 7.5, dt);
         this.camera.updateProjectionMatrix();
       }
 
+      // Silky exponential velocity momentum (snappy responsive feel with physical weight!)
+      let targetVx = 0;
+      let targetVz = 0;
+      let strafeInput = 0;
       if (moving) {
-        const len = Math.hypot(mx, mz);
-        mx /= len; mz /= len;
-        const spd = sprinting ? 8.1 : 5.05;
+        const clamped = Math.min(1, rawMag);
+        const nx = mx / rawMag;
+        const nz = mz / rawMag;
+        strafeInput = nx * clamped;
+        const spd = (sprinting ? 8.35 : 5.2) * clamped;
         const s = Math.sin(this.player.yaw);
         const c = Math.cos(this.player.yaw);
-        this.player.x += (mx * c + mz * s) * spd * dt;
-        this.player.z += (-mx * s + mz * c) * spd * dt;
+        targetVx = (nx * c + nz * s) * spd;
+        targetVz = (-nx * s + nz * c) * spd;
+      }
+
+      const accel = moving ? 16 : 12;
+      this.player.vx = THREE.MathUtils.damp(this.player.vx, targetVx, accel, dt);
+      this.player.vz = THREE.MathUtils.damp(this.player.vz, targetVz, accel, dt);
+
+      const speedNow = Math.hypot(this.player.vx, this.player.vz);
+      if (speedNow > 0.04) {
+        this.player.x += this.player.vx * dt;
+        this.player.z += this.player.vz * dt;
         this.nav.resolveCollisions(this.player, 0.55, this.missionState.exitReady);
-        this.player.bob += dt * (sprinting ? 13.5 : 8.5);
+        this.player.bob += dt * (sprinting ? 13.8 : 8.8) * Math.min(1, speedNow / 4.2);
+        this.player.bobAmt = THREE.MathUtils.damp(this.player.bobAmt, sprinting ? 1.15 : 0.72, 10, dt);
         this.player.stepT -= dt;
         if (this.player.stepT <= 0) {
           SFX.step(sprinting ? 0.075 : 0.055, false);
-          this.player.stepT = sprinting ? 0.29 : 0.46;
+          this.player.stepT = sprinting ? 0.28 : 0.45;
         }
+      } else {
+        this.player.bobAmt = THREE.MathUtils.damp(this.player.bobAmt, 0, 9, dt);
       }
 
-      this.camera.position.set(
-        this.player.x,
-        this.player.hiding ? 1.48 : 1.74 + Math.sin(this.player.bob) * 0.056,
-        this.player.z
-      );
-      this.camera.rotation.set(this.player.pitch, this.player.yaw, 0);
+      // Subtle camera strafe roll banking for fluid modern FPS feel
+      const targetRoll = -strafeInput * (sprinting ? 0.032 : 0.018);
+      this.player.roll = THREE.MathUtils.damp(this.player.roll, targetRoll, 11, dt);
 
-      this.player.aimYaw = lerpAngle(this.player.aimYaw, this.player.yaw, Math.min(1, dt * 14));
-      this.player.aimPitch = THREE.MathUtils.damp(this.player.aimPitch, this.player.pitch, 14, dt);
+      const bobY = Math.sin(this.player.bob) * 0.058 * this.player.bobAmt;
+      const bobX = Math.cos(this.player.bob * 0.5) * 0.022 * this.player.bobAmt;
+
+      this.camera.position.set(
+        this.player.x + Math.cos(this.player.yaw) * bobX,
+        this.player.hiding ? 1.48 : 1.74 + bobY,
+        this.player.z - Math.sin(this.player.yaw) * bobX
+      );
+      this.camera.rotation.set(this.player.pitch, this.player.yaw, this.player.roll);
+
+      this.player.aimYaw = lerpAngle(this.player.aimYaw, this.player.yaw, Math.min(1, dt * 15));
+      this.player.aimPitch = THREE.MathUtils.damp(this.player.aimPitch, this.player.pitch, 15, dt);
       this.torchGroup.position.copy(this.camera.position);
       this.torchGroup.rotation.set(
-        this.player.aimPitch + Math.sin(this.player.bob) * 0.012,
-        this.player.aimYaw + Math.cos(this.player.bob * 0.5) * 0.01,
+        this.player.aimPitch + bobY * 0.22,
+        this.player.aimYaw + bobX * 0.45,
         0,
         'YXZ'
       );
@@ -1825,18 +2045,17 @@ export class SheruGameEngine {
       SFX.setAmbienceDanger(this.danger);
 
       const flicker =
-        this.player.torchOn && this.danger > 0.4 && Math.random() < this.danger * 0.22 ? 0.12 : 1.0;
-      this.torchCore.intensity = this.player.torchOn ? 5.2 * flicker : 0;
-      this.torchSpill.intensity = this.player.torchOn ? 1.8 * flicker : 0;
+        this.player.torchOn && this.danger > 0.4 && Math.random() < this.danger * 0.18 ? 0.18 : 1.0;
+      this.torchCore.intensity = this.player.torchOn ? 7.6 * flicker : 0;
       this.torchConeMesh.visible = this.player.torchOn && flicker > 0.5;
 
       this.camRigGroup.position.set(
-        0.32 + Math.cos(this.player.bob * 0.5) * 0.012,
-        -0.25 + Math.sin(this.player.bob) * 0.015 + this.player.flashAnim * 0.08,
+        0.32 + Math.cos(this.player.bob * 0.5) * 0.015 * this.player.bobAmt,
+        -0.25 + Math.sin(this.player.bob) * 0.018 * this.player.bobAmt + this.player.flashAnim * 0.08,
         -0.46 + this.player.flashAnim * 0.14
       );
 
-      if (this.dustPoints) this.dustPoints.rotation.y += dt * 0.014;
+      if (this.dustPoints) this.dustPoints.rotation.y += dt * 0.012;
 
       for (const wd of this.wardrobeDoors) {
         const p = gridToWorld(wd.wb.tx, wd.wb.tz);
@@ -1853,7 +2072,7 @@ export class SheruGameEngine {
         this.gateRightMesh.position.x = THREE.MathUtils.damp(this.gateRightMesh.position.x, gPos.x + 2.45, 3, dt);
       }
 
-      this.poolWaterMat.emissiveIntensity = 0.28 + Math.sin(this.elapsed * 2.5) * 0.12;
+      this.poolWaterMat.emissiveIntensity = 0.32 + Math.sin(this.elapsed * 2.5) * 0.14;
       for (const it of this.interactables) {
         if (!it.done) {
           it.mesh.rotation.y += dt * 1.9;
@@ -1873,10 +2092,16 @@ export class SheruGameEngine {
         }
       }
 
-      if (this.showMinimap) this.drawMinimap();
+      if (this.showMinimap) {
+        this.minimapTimer += dt;
+        if (this.minimapTimer >= 0.07) {
+          this.minimapTimer = 0;
+          this.drawMinimap();
+        }
+      }
 
       this.hudEmitTimer += dt;
-      if (this.hudEmitTimer >= 0.08) {
+      if (this.hudEmitTimer >= 0.09) {
         this.hudEmitTimer = 0;
         this.emitSnapshot();
       }

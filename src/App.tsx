@@ -106,10 +106,8 @@ export default function App() {
     }
   };
 
-  const dangerShadow =
-    snap.mode === 'playing' && snap.danger > 0.06
-      ? `inset 0 0 ${72 + snap.danger * 115}px rgba(190, 12, 12, ${snap.danger * 0.72})`
-      : 'inset 0 0 90px rgba(0,0,0,0.65)';
+  const dangerOpacity =
+    snap.mode === 'playing' && snap.danger > 0.05 ? Math.min(0.88, snap.danger * 0.92) : 0;
 
   return (
     <div
@@ -131,10 +129,21 @@ export default function App() {
       {/* Isolated WebGL Mount */}
       <div ref={mountRef} className="fixed inset-0 z-0" />
 
-      {/* Danger / Horror Vignette */}
+      {/* GPU-Composited Danger / Horror Vignette (no expensive box-shadow repaints!) */}
       <div
-        className="fixed inset-0 z-10 pointer-events-none transition-shadow duration-100"
-        style={{ boxShadow: dangerShadow }}
+        className="fixed inset-0 z-10 pointer-events-none"
+        style={{
+          background:
+            'radial-gradient(circle at center, transparent 42%, rgba(0, 0, 0, 0.58) 100%)',
+        }}
+      />
+      <div
+        className="fixed inset-0 z-10 pointer-events-none transition-opacity duration-150 will-change-[opacity]"
+        style={{
+          opacity: dangerOpacity,
+          background:
+            'radial-gradient(circle at center, transparent 36%, rgba(195, 14, 14, 0.78) 100%)',
+        }}
       />
 
       {/* Wardrobe Slats */}
@@ -576,7 +585,7 @@ export default function App() {
                 onClick={() => engineRef.current?.toggleGraphics()}
                 className="rounded-lg border border-[#f5c542]/45 bg-white/[0.06] px-3 py-1.5 font-semibold text-[#f5c542] cursor-pointer"
               >
-                {snap.highGfx ? 'Ultra (PBR + Shadows)' : 'Medium (Faster FPS)'}
+                {snap.highGfx ? 'Ultra (Shadows + Sharp)' : 'Fast (Smooth Mobile)'}
               </button>
             </div>
 

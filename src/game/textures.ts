@@ -7,17 +7,9 @@ export interface PBRMapSet {
 }
 
 export interface SheruTextureBundle {
-  furMap: THREE.CanvasTexture;
-  furNorm: THREE.CanvasTexture;
-  furRough: THREE.CanvasTexture;
-  suitMap: THREE.CanvasTexture;
-  suitNorm: THREE.CanvasTexture;
-  suitRough: THREE.CanvasTexture;
-  goldMap: THREE.CanvasTexture;
-  goldNorm: THREE.CanvasTexture;
-  noseNorm: THREE.CanvasTexture;
-  irisMap: THREE.CanvasTexture;
   contactShadow: THREE.CanvasTexture;
+  glowHalo: THREE.CanvasTexture;
+  floorPool: THREE.CanvasTexture;
 }
 
 function makeColorTex(canvas: HTMLCanvasElement, rx = 1, ry = 1, aniso = 4): THREE.CanvasTexture {
@@ -75,427 +67,277 @@ function heightToNormalCanvas(srcCanvas: HTMLCanvasElement, strength = 2.6): HTM
   return nc;
 }
 
-export function createSheruTextures(aniso: number): SheruTextureBundle {
-  // 1. 1024px Micro-Strand White Lion Fur (base shadow under-coat + fine silky ivory strands)
-  const fc = document.createElement('canvas');
-  fc.width = 1024;
-  fc.height = 1024;
-  const fctx = fc.getContext('2d')!;
-  fctx.fillStyle = '#c8c3b9';
-  fctx.fillRect(0, 0, 1024, 1024);
-
-  // Darker organic hair clump shadows
-  for (let i = 0; i < 420; i++) {
-    const x = Math.random() * 1024;
-    const y = Math.random() * 1024;
-    const grad = fctx.createRadialGradient(x, y, 2, x, y, 16 + Math.random() * 28);
-    grad.addColorStop(0, 'rgba(130, 124, 114, 0.24)');
-    grad.addColorStop(1, 'rgba(130, 124, 114, 0)');
-    fctx.fillStyle = grad;
-    fctx.beginPath();
-    fctx.arc(x, y, 42, 0, Math.PI * 2);
-    fctx.fill();
-  }
-
-  // Dense directional layered hair strands
-  for (let i = 0; i < 32000; i++) {
-    const x = Math.random() * 1024;
-    const y = Math.random() * 1024;
-    const len = 18 + Math.random() * 44;
-    const curve = (Math.random() - 0.5) * 12;
-    const bright = 205 + Math.floor(Math.random() * 50);
-    const cool = Math.random() > 0.65 ? 2 : -4;
-    fctx.strokeStyle = `rgb(${bright},${bright - 1},${Math.min(255, bright + cool)})`;
-    fctx.lineWidth = 0.7 + Math.random() * 1.15;
-    fctx.beginPath();
-    fctx.moveTo(x, y);
-    fctx.quadraticCurveTo(x + curve * 0.5, y + len * 0.5, x + curve, y + len);
-    fctx.stroke();
-  }
-
-  // Crisp bright guard-hair highlights
-  for (let i = 0; i < 7500; i++) {
-    const x = Math.random() * 1024;
-    const y = Math.random() * 1024;
-    const len = 26 + Math.random() * 38;
-    fctx.strokeStyle = 'rgba(255, 255, 252, 0.92)';
-    fctx.lineWidth = 0.65;
-    fctx.beginPath();
-    fctx.moveTo(x, y);
-    fctx.lineTo(x + (Math.random() - 0.5) * 7, y + len);
-    fctx.stroke();
-  }
-
-  // Roughness map for fur (tips slightly silkier than roots)
-  const fr = document.createElement('canvas');
-  fr.width = 512;
-  fr.height = 512;
-  const frctx = fr.getContext('2d')!;
-  frctx.fillStyle = '#c9c9c9';
-  frctx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 8000; i++) {
-    const v = 155 + Math.floor(Math.random() * 75);
-    frctx.strokeStyle = `rgb(${v},${v},${v})`;
-    const x = Math.random() * 512;
-    const y = Math.random() * 512;
-    frctx.beginPath();
-    frctx.moveTo(x, y);
-    frctx.lineTo(x + (Math.random() - 0.5) * 3, y + 18 + Math.random() * 14);
-    frctx.stroke();
-  }
-
-  // 2. Tailored Ivory-White Italian Twill Wool Suit Texture
-  const sc = document.createElement('canvas');
-  sc.width = 1024;
-  sc.height = 1024;
-  const sctx = sc.getContext('2d')!;
-  sctx.fillStyle = '#f2eee4';
-  sctx.fillRect(0, 0, 1024, 1024);
-
-  // Authentic diagonal twill grain
-  for (let y = 0; y < 1024; y += 4) {
-    for (let x = y % 8 === 0 ? 0 : 2; x < 1024; x += 4) {
-      sctx.fillStyle = (x + y) % 8 === 0 ? 'rgba(176,168,154,0.38)' : 'rgba(255,255,252,0.68)';
-      sctx.fillRect(x, y, 2, 3);
-    }
-  }
-  sctx.strokeStyle = 'rgba(155, 148, 134, 0.24)';
-  sctx.lineWidth = 1;
-  for (let d = -1024; d < 2048; d += 6) {
-    sctx.beginPath();
-    sctx.moveTo(d, 0);
-    sctx.lineTo(d + 1024, 1024);
-    sctx.stroke();
-  }
-  // Subtle luxury tone-on-tone pinstripe
-  sctx.strokeStyle = 'rgba(195, 184, 162, 0.35)';
-  sctx.lineWidth = 1.5;
-  for (let x = 0; x < 1024; x += 32) {
-    sctx.beginPath();
-    sctx.moveTo(x, 0);
-    sctx.lineTo(x, 1024);
-    sctx.stroke();
-  }
-
-  // Suit Roughness variation (matte wool vs faint sheen pinstripe)
-  const sr = document.createElement('canvas');
-  sr.width = 512;
-  sr.height = 512;
-  const srctx = sr.getContext('2d')!;
-  srctx.fillStyle = '#a8a8a8';
-  srctx.fillRect(0, 0, 512, 512);
-  srctx.fillStyle = '#7c7c7c';
-  for (let x = 0; x < 512; x += 16) srctx.fillRect(x, 0, 2, 512);
-
-  // 3. Brushed 24K Cuban Gold
-  const gc = document.createElement('canvas');
-  gc.width = 512;
-  gc.height = 512;
-  const gctx = gc.getContext('2d')!;
-  gctx.fillStyle = '#f5c242';
-  gctx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 1600; i++) {
-    gctx.strokeStyle = i % 2 === 0 ? 'rgba(255,244,185,0.38)' : 'rgba(155,105,12,0.34)';
-    gctx.lineWidth = 1;
-    const y = Math.random() * 512;
-    gctx.beginPath();
-    gctx.moveTo(0, y);
-    gctx.lineTo(512, y + (Math.random() - 0.5) * 14);
-    gctx.stroke();
-  }
-
-  // 4. Wet Leather Nose Micro-Pebble Texture (for realistic lion rhinarium)
-  const nc = document.createElement('canvas');
-  nc.width = 256;
-  nc.height = 256;
-  const nctx = nc.getContext('2d')!;
-  nctx.fillStyle = '#303030';
-  nctx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 3200; i++) {
-    const b = 45 + Math.floor(Math.random() * 140);
-    nctx.fillStyle = `rgb(${b},${b},${b})`;
-    nctx.beginPath();
-    nctx.arc(Math.random() * 256, Math.random() * 256, 1.2 + Math.random() * 2.2, 0, Math.PI * 2);
-    nctx.fill();
-  }
-
-  // 5. Predator Amber-Crimson Slit-Pupil Iris Texture
-  const ic = document.createElement('canvas');
-  ic.width = 256;
-  ic.height = 256;
-  const ictx = ic.getContext('2d')!;
-  const ig = ictx.createRadialGradient(128, 128, 12, 128, 128, 124);
-  ig.addColorStop(0, '#ffae19');
-  ig.addColorStop(0.35, '#ff4500');
-  ig.addColorStop(0.76, '#b01208');
-  ig.addColorStop(1, '#1a0202');
-  ictx.fillStyle = ig;
-  ictx.fillRect(0, 0, 256, 256);
-  // Radial iris striations
-  for (let i = 0; i < 84; i++) {
-    const a = (i / 84) * Math.PI * 2;
-    ictx.strokeStyle = i % 2 === 0 ? 'rgba(255, 224, 102, 0.55)' : 'rgba(60, 0, 0, 0.45)';
-    ictx.lineWidth = 2;
-    ictx.beginPath();
-    ictx.moveTo(128 + Math.cos(a) * 28, 128 + Math.sin(a) * 28);
-    ictx.lineTo(128 + Math.cos(a) * 116, 128 + Math.sin(a) * 116);
-    ictx.stroke();
-  }
-  // Sharp feline vertical slit pupil
-  ictx.fillStyle = '#050101';
-  ictx.beginPath();
-  ictx.ellipse(128, 128, 17, 68, 0, 0, Math.PI * 2);
-  ictx.fill();
-  // Wet cornea catchlight
-  ictx.fillStyle = 'rgba(255,255,255,0.92)';
-  ictx.beginPath();
-  ictx.ellipse(98, 92, 16, 10, -0.5, 0, Math.PI * 2);
-  ictx.fill();
-
-  // 6. Soft Contact Shadow Radial Decal
+/**
+ * Lightweight shared sprite textures: zero dead 1024px procedural fur/suit generation
+ * so mobile devices boot instantly and use a fraction of GPU memory.
+ */
+export function createSheruTextures(): SheruTextureBundle {
+  // 1. Soft grounded contact shadow beneath Sheru Bhai's feet
   const csc = document.createElement('canvas');
-  csc.width = 256;
-  csc.height = 256;
+  csc.width = 128;
+  csc.height = 128;
   const csctx = csc.getContext('2d')!;
-  const cg = csctx.createRadialGradient(128, 128, 14, 128, 128, 120);
-  cg.addColorStop(0, 'rgba(0,0,0,0.68)');
-  cg.addColorStop(0.55, 'rgba(0,0,0,0.28)');
+  const cg = csctx.createRadialGradient(64, 64, 8, 64, 64, 60);
+  cg.addColorStop(0, 'rgba(0,0,0,0.74)');
+  cg.addColorStop(0.55, 'rgba(0,0,0,0.32)');
   cg.addColorStop(1, 'rgba(0,0,0,0)');
   csctx.fillStyle = cg;
-  csctx.fillRect(0, 0, 256, 256);
+  csctx.fillRect(0, 0, 128, 128);
   const contactShadow = new THREE.CanvasTexture(csc);
   contactShadow.colorSpace = THREE.SRGBColorSpace;
 
-  return {
-    furMap: makeColorTex(fc, 1.4, 1.4, aniso),
-    furNorm: makeLinearTex(heightToNormalCanvas(fc, 4.4), 1.4, 1.4, aniso),
-    furRough: makeLinearTex(fr, 1.4, 1.4, aniso),
-    suitMap: makeColorTex(sc, 3, 3, aniso),
-    suitNorm: makeLinearTex(heightToNormalCanvas(sc, 2.8), 3, 3, aniso),
-    suitRough: makeLinearTex(sr, 3, 3, aniso),
-    goldMap: makeColorTex(gc, 2, 2, aniso),
-    goldNorm: makeLinearTex(heightToNormalCanvas(gc, 2.2), 2, 2, aniso),
-    noseNorm: makeLinearTex(heightToNormalCanvas(nc, 3.8), 1, 1, aniso),
-    irisMap: makeColorTex(ic, 1, 1, aniso),
-    contactShadow,
-  };
+  // 2. Soft volumetric bloom halo sprite (replaces expensive post-processing bloom!)
+  const hc = document.createElement('canvas');
+  hc.width = 128;
+  hc.height = 128;
+  const hctx = hc.getContext('2d')!;
+  const hg = hctx.createRadialGradient(64, 64, 2, 64, 64, 62);
+  hg.addColorStop(0, 'rgba(255,255,255,0.95)');
+  hg.addColorStop(0.22, 'rgba(255,235,190,0.48)');
+  hg.addColorStop(0.55, 'rgba(255,200,120,0.12)');
+  hg.addColorStop(1, 'rgba(255,180,90,0)');
+  hctx.fillStyle = hg;
+  hctx.fillRect(0, 0, 128, 128);
+  const glowHalo = new THREE.CanvasTexture(hc);
+  glowHalo.colorSpace = THREE.SRGBColorSpace;
+
+  // 3. Soft additive floor light pool beneath chandeliers & mission relics
+  const pc = document.createElement('canvas');
+  pc.width = 128;
+  pc.height = 128;
+  const pctx = pc.getContext('2d')!;
+  const pg = pctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+  pg.addColorStop(0, 'rgba(255,255,255,0.52)');
+  pg.addColorStop(0.42, 'rgba(255,255,255,0.18)');
+  pg.addColorStop(0.75, 'rgba(255,255,255,0.04)');
+  pg.addColorStop(1, 'rgba(255,255,255,0)');
+  pctx.fillStyle = pg;
+  pctx.fillRect(0, 0, 128, 128);
+  const floorPool = new THREE.CanvasTexture(pc);
+  floorPool.colorSpace = THREE.SRGBColorSpace;
+
+  return { contactShadow, glowHalo, floorPool };
 }
 
-export function makeMarbleMaps(aniso: number): PBRMapSet {
+export function makeMarbleMaps(aniso: number, compact = false): PBRMapSet {
+  const size = compact ? 512 : 1024;
+  const scale = size / 1024;
   const c = document.createElement('canvas');
-  c.width = 1024;
-  c.height = 1024;
+  c.width = size;
+  c.height = size;
   const ctx = c.getContext('2d')!;
   ctx.fillStyle = '#ece4d6';
-  ctx.fillRect(0, 0, 1024, 1024);
+  ctx.fillRect(0, 0, size, size);
 
-  // Clouded mineral grain
-  for (let i = 0; i < 650; i++) {
+  const cloudCount = compact ? 240 : 520;
+  for (let i = 0; i < cloudCount; i++) {
     ctx.fillStyle = `rgba(202, 191, 174, ${Math.random() * 0.14})`;
     ctx.beginPath();
-    ctx.arc(Math.random() * 1024, Math.random() * 1024, 12 + Math.random() * 44, 0, Math.PI * 2);
+    ctx.arc(Math.random() * size, Math.random() * size, (12 + Math.random() * 44) * scale, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Calacatta gold & charcoal marble veins
-  for (let i = 0; i < 52; i++) {
+  for (let i = 0; i < (compact ? 36 : 52); i++) {
     ctx.strokeStyle =
-      i % 3 === 0 ? 'rgba(196, 152, 48, 0.34)' : 'rgba(72, 66, 58, 0.22)';
-    ctx.lineWidth = 0.9 + Math.random() * 3.8;
+      i % 3 === 0 ? 'rgba(196, 152, 48, 0.36)' : 'rgba(72, 66, 58, 0.24)';
+    ctx.lineWidth = (0.9 + Math.random() * 3.4) * scale;
     ctx.beginPath();
-    let x = Math.random() * 1024;
-    let y = Math.random() * 1024;
+    let x = Math.random() * size;
+    let y = Math.random() * size;
     ctx.moveTo(x, y);
-    for (let s = 0; s < 10; s++) {
-      x += (Math.random() - 0.3) * 140;
-      y += (Math.random() - 0.3) * 140;
+    for (let s = 0; s < 9; s++) {
+      x += (Math.random() - 0.3) * 140 * scale;
+      y += (Math.random() - 0.3) * 140 * scale;
       ctx.lineTo(x, y);
     }
     ctx.stroke();
   }
 
-  // Crisp beveled tile grout lines + corner diamond inlays
+  const step = size / 4;
   ctx.strokeStyle = '#685d50';
-  ctx.lineWidth = 5;
-  for (let g = 0; g <= 1024; g += 256) {
+  ctx.lineWidth = Math.max(2, 5 * scale);
+  for (let g = 0; g <= size; g += step) {
     ctx.beginPath();
     ctx.moveTo(g, 0);
-    ctx.lineTo(g, 1024);
+    ctx.lineTo(g, size);
     ctx.stroke();
     ctx.beginPath();
     ctx.moveTo(0, g);
-    ctx.lineTo(1024, g);
+    ctx.lineTo(size, g);
     ctx.stroke();
   }
   ctx.fillStyle = '#c89a2f';
-  for (let gy = 0; gy <= 1024; gy += 256) {
-    for (let gx = 0; gx <= 1024; gx += 256) {
+  const diamond = 10 * scale;
+  for (let gy = 0; gy <= size; gy += step) {
+    for (let gx = 0; gx <= size; gx += step) {
       ctx.save();
       ctx.translate(gx, gy);
       ctx.rotate(Math.PI / 4);
-      ctx.fillRect(-10, -10, 20, 20);
+      ctx.fillRect(-diamond, -diamond, diamond * 2, diamond * 2);
       ctx.restore();
     }
   }
 
-  // Roughness map (glossy tile face, matte grout seams)
+  const rSize = compact ? 256 : 512;
+  const rStep = rSize / 4;
   const rc = document.createElement('canvas');
-  rc.width = 512;
-  rc.height = 512;
+  rc.width = rSize;
+  rc.height = rSize;
   const rctx = rc.getContext('2d')!;
-  rctx.fillStyle = '#363636';
-  rctx.fillRect(0, 0, 512, 512);
+  rctx.fillStyle = '#383838';
+  rctx.fillRect(0, 0, rSize, rSize);
   rctx.strokeStyle = '#dcdcdc';
-  rctx.lineWidth = 4;
-  for (let g = 0; g <= 512; g += 128) {
+  rctx.lineWidth = compact ? 2 : 4;
+  for (let g = 0; g <= rSize; g += rStep) {
     rctx.beginPath();
     rctx.moveTo(g, 0);
-    rctx.lineTo(g, 512);
+    rctx.lineTo(g, rSize);
     rctx.stroke();
     rctx.beginPath();
     rctx.moveTo(0, g);
-    rctx.lineTo(512, g);
+    rctx.lineTo(rSize, g);
     rctx.stroke();
   }
 
   return {
     map: makeColorTex(c, 25, 25, aniso),
-    normalMap: makeLinearTex(heightToNormalCanvas(c, 2.8), 25, 25, aniso),
+    normalMap: makeLinearTex(heightToNormalCanvas(c, compact ? 2.2 : 2.8), 25, 25, aniso),
     roughnessMap: makeLinearTex(rc, 25, 25, aniso),
   };
 }
 
-export function makeWallMaps(aniso: number): PBRMapSet {
+export function makeWallMaps(aniso: number, compact = false): PBRMapSet {
+  const size = compact ? 512 : 1024;
+  const s = size / 1024;
   const c = document.createElement('canvas');
-  c.width = 1024;
-  c.height = 1024;
+  c.width = size;
+  c.height = size;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#241b14';
-  ctx.fillRect(0, 0, 1024, 1024);
+  ctx.fillStyle = '#2b2017';
+  ctx.fillRect(0, 0, size, size);
 
-  // Subtle vertical silk-damask fluted wallpaper texture
-  for (let x = 0; x < 1024; x += 32) {
-    ctx.fillStyle = x % 64 === 0 ? 'rgba(255, 224, 145, 0.055)' : 'rgba(0,0,0,0.12)';
-    ctx.fillRect(x, 0, 16, 580);
+  for (let x = 0; x < size; x += 32 * s) {
+    ctx.fillStyle = (Math.round(x / (32 * s)) % 2 === 0) ? 'rgba(255, 224, 145, 0.065)' : 'rgba(0,0,0,0.14)';
+    ctx.fillRect(x, 0, 16 * s, 580 * s);
   }
-  // Ornate subtle floral diamond damask motif
-  ctx.strokeStyle = 'rgba(218, 174, 68, 0.09)';
-  ctx.lineWidth = 2;
-  for (let y = 64; y < 560; y += 128) {
-    for (let x = 64; x < 1024; x += 128) {
+  ctx.strokeStyle = 'rgba(218, 174, 68, 0.12)';
+  ctx.lineWidth = Math.max(1, 2 * s);
+  for (let y = 64 * s; y < 560 * s; y += 128 * s) {
+    for (let x = 64 * s; x < size; x += 128 * s) {
       ctx.beginPath();
-      ctx.moveTo(x, y - 42);
-      ctx.lineTo(x + 36, y);
-      ctx.lineTo(x, y + 42);
-      ctx.lineTo(x - 36, y);
+      ctx.moveTo(x, y - 42 * s);
+      ctx.lineTo(x + 36 * s, y);
+      ctx.lineTo(x, y + 42 * s);
+      ctx.lineTo(x - 36 * s, y);
       ctx.closePath();
       ctx.stroke();
     }
   }
 
-  // Deeply recessed walnut wainscoting panels with double gilt molding
-  ctx.fillStyle = '#18110c';
-  ctx.fillRect(48, 616, 424, 344);
-  ctx.fillRect(552, 616, 424, 344);
+  ctx.fillStyle = '#1b130d';
+  ctx.fillRect(48 * s, 616 * s, 424 * s, 344 * s);
+  ctx.fillRect(552 * s, 616 * s, 424 * s, 344 * s);
   ctx.strokeStyle = '#d4a332';
-  ctx.lineWidth = 10;
-  ctx.strokeRect(48, 616, 424, 344);
-  ctx.strokeRect(552, 616, 424, 344);
+  ctx.lineWidth = Math.max(2, 10 * s);
+  ctx.strokeRect(48 * s, 616 * s, 424 * s, 344 * s);
+  ctx.strokeRect(552 * s, 616 * s, 424 * s, 344 * s);
   ctx.strokeStyle = '#996f18';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(72, 640, 376, 296);
-  ctx.strokeRect(576, 640, 376, 296);
+  ctx.lineWidth = Math.max(1, 4 * s);
+  ctx.strokeRect(72 * s, 640 * s, 376 * s, 296 * s);
+  ctx.strokeRect(576 * s, 640 * s, 376 * s, 296 * s);
 
-  // Chair rail & crown cornice moldings
   ctx.fillStyle = '#cfa034';
-  ctx.fillRect(0, 566, 1024, 22);
-  ctx.fillRect(0, 0, 1024, 30);
+  ctx.fillRect(0, 566 * s, size, 22 * s);
+  ctx.fillRect(0, 0, size, 30 * s);
 
   return {
     map: makeColorTex(c, 1, 1, aniso),
-    normalMap: makeLinearTex(heightToNormalCanvas(c, 3.4), 1, 1, aniso),
+    normalMap: makeLinearTex(heightToNormalCanvas(c, compact ? 2.6 : 3.4), 1, 1, aniso),
   };
 }
 
-export function makeCarpetMaps(aniso: number): PBRMapSet {
+export function makeCarpetMaps(aniso: number, compact = false): PBRMapSet {
+  const w = compact ? 256 : 512;
+  const h = compact ? 512 : 1024;
+  const s = w / 512;
   const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 1024;
+  c.width = w;
+  c.height = h;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#5a090e';
-  ctx.fillRect(0, 0, 512, 1024);
+  ctx.fillStyle = '#620a10';
+  ctx.fillRect(0, 0, w, h);
 
-  // Ornate triple border
   ctx.strokeStyle = '#d4a332';
-  ctx.lineWidth = 18;
-  ctx.strokeRect(18, 18, 476, 988);
+  ctx.lineWidth = 18 * s;
+  ctx.strokeRect(18 * s, 18 * s, 476 * s, 988 * s);
   ctx.strokeStyle = '#1b1122';
-  ctx.lineWidth = 28;
-  ctx.strokeRect(42, 42, 428, 940);
+  ctx.lineWidth = 28 * s;
+  ctx.strokeRect(42 * s, 42 * s, 428 * s, 940 * s);
   ctx.strokeStyle = '#e5be54';
-  ctx.lineWidth = 6;
-  ctx.strokeRect(62, 62, 388, 900);
+  ctx.lineWidth = 6 * s;
+  ctx.strokeRect(62 * s, 62 * s, 388 * s, 900 * s);
 
-  // Symmetrical royal filigree medallions
   for (let y = 140; y <= 880; y += 185) {
+    const yy = y * s;
     ctx.fillStyle = '#240b12';
     ctx.beginPath();
-    ctx.moveTo(256, y - 72);
-    ctx.lineTo(342, y);
-    ctx.lineTo(256, y + 72);
-    ctx.lineTo(170, y);
+    ctx.moveTo(256 * s, yy - 72 * s);
+    ctx.lineTo(342 * s, yy);
+    ctx.lineTo(256 * s, yy + 72 * s);
+    ctx.lineTo(170 * s, yy);
     ctx.closePath();
     ctx.fill();
     ctx.strokeStyle = '#d9a734';
-    ctx.lineWidth = 4;
+    ctx.lineWidth = 4 * s;
     ctx.stroke();
 
-    ctx.fillStyle = '#7a1219';
+    ctx.fillStyle = '#7e131b';
     ctx.beginPath();
-    ctx.moveTo(256, y - 42);
-    ctx.lineTo(306, y);
-    ctx.lineTo(256, y + 42);
-    ctx.lineTo(206, y);
+    ctx.moveTo(256 * s, yy - 42 * s);
+    ctx.lineTo(306 * s, yy);
+    ctx.lineTo(256 * s, yy + 42 * s);
+    ctx.lineTo(206 * s, yy);
     ctx.closePath();
     ctx.fill();
 
     ctx.fillStyle = '#f3cb5a';
     ctx.beginPath();
-    ctx.arc(256, y, 14, 0, Math.PI * 2);
+    ctx.arc(256 * s, yy, 14 * s, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Fine woven fiber scanlines
-  for (let y = 0; y < 1024; y += 3) {
-    ctx.fillStyle = y % 6 === 0 ? 'rgba(0,0,0,0.14)' : 'rgba(255,220,160,0.04)';
-    ctx.fillRect(0, y, 512, 1);
+  for (let y = 0; y < h; y += 3) {
+    ctx.fillStyle = y % 6 === 0 ? 'rgba(0,0,0,0.14)' : 'rgba(255,220,160,0.045)';
+    ctx.fillRect(0, y, w, 1);
   }
 
   return {
     map: makeColorTex(c, 1, 4, aniso),
-    normalMap: makeLinearTex(heightToNormalCanvas(c, 2.5), 1, 4, aniso),
+    normalMap: makeLinearTex(heightToNormalCanvas(c, compact ? 2.0 : 2.5), 1, 4, aniso),
   };
 }
 
-export function makeWoodMaps(aniso: number): PBRMapSet {
+export function makeWoodMaps(aniso: number, compact = false): PBRMapSet {
+  const size = compact ? 256 : 512;
+  const s = size / 512;
   const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 512;
+  c.width = size;
+  c.height = size;
   const ctx = c.getContext('2d')!;
   ctx.fillStyle = '#472510';
-  ctx.fillRect(0, 0, 512, 512);
-  for (let y = 0; y < 512; y += 3) {
-    const wave = Math.sin(y * 0.06) * 8;
+  ctx.fillRect(0, 0, size, size);
+  for (let y = 0; y < size; y += 3) {
+    const wave = Math.sin(y * 0.06 / s) * 8 * s;
     ctx.strokeStyle = `rgba(18, 8, 2, ${0.14 + Math.random() * 0.22})`;
-    ctx.lineWidth = 1 + Math.random() * 2;
+    ctx.lineWidth = (1 + Math.random() * 2) * s;
     ctx.beginPath();
     ctx.moveTo(0, y);
-    ctx.bezierCurveTo(170, y + wave, 340, y - wave, 512, y);
+    ctx.bezierCurveTo(170 * s, y + wave, 340 * s, y - wave, size, y);
     ctx.stroke();
   }
   return {
     map: makeColorTex(c, 1, 1, aniso),
-    normalMap: makeLinearTex(heightToNormalCanvas(c, 2.2), 1, 1, aniso),
+    normalMap: makeLinearTex(heightToNormalCanvas(c, 2.0), 1, 1, aniso),
   };
 }
 
@@ -504,29 +346,32 @@ export function makeArtPaintingTex(
   bg1: string,
   bg2: string,
   motif: 'lion' | 'crown' | 'moon' | 'crest',
-  aniso: number
+  aniso: number,
+  compact = false
 ): THREE.CanvasTexture {
+  const size = compact ? 256 : 512;
+  const s = size / 512;
   const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 512;
+  c.width = size;
+  c.height = size;
   const ctx = c.getContext('2d')!;
-  const grad = ctx.createLinearGradient(0, 0, 0, 512);
+  const grad = ctx.createLinearGradient(0, 0, 0, size);
   grad.addColorStop(0, bg1);
   grad.addColorStop(1, bg2);
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 512, 512);
+  ctx.fillRect(0, 0, size, size);
 
-  // Painterly oil impasto brushstrokes
-  for (let i = 0; i < 900; i++) {
+  for (let i = 0; i < (compact ? 250 : 600); i++) {
     ctx.fillStyle = `rgba(255,245,220,${Math.random() * 0.045})`;
-    ctx.fillRect(Math.random() * 512, Math.random() * 512, 22, 5);
+    ctx.fillRect(Math.random() * size, Math.random() * size, 22 * s, 5 * s);
   }
 
+  ctx.save();
+  ctx.scale(s, s);
   if (motif === 'lion') {
-    // Majestic shadowed mane halo
     ctx.fillStyle = '#d4cec2';
-    for (let i = 0; i < 24; i++) {
-      const a = (i / 24) * Math.PI * 2;
+    for (let i = 0; i < 20; i++) {
+      const a = (i / 20) * Math.PI * 2;
       ctx.beginPath();
       ctx.arc(256 + Math.cos(a) * 96, 208 + Math.sin(a) * 102, 34, 0, Math.PI * 2);
       ctx.fill();
@@ -535,7 +380,6 @@ export function makeArtPaintingTex(
     ctx.beginPath();
     ctx.arc(256, 208, 86, 0, Math.PI * 2);
     ctx.fill();
-    // Dark aviators with piercing crimson glint
     ctx.fillStyle = '#070709';
     ctx.fillRect(184, 182, 62, 34);
     ctx.fillRect(266, 182, 62, 34);
@@ -546,7 +390,6 @@ export function makeArtPaintingTex(
     ctx.fill();
     ctx.fillStyle = '#d4a32c';
     ctx.fillRect(246, 188, 20, 6);
-    // White suit shoulders
     ctx.fillStyle = '#f3eee2';
     ctx.beginPath();
     ctx.moveTo(96, 390);
@@ -598,6 +441,7 @@ export function makeArtPaintingTex(
   ctx.font = 'bold 28px Georgia,serif';
   ctx.textAlign = 'center';
   ctx.fillText(title, 256, 442);
+  ctx.restore();
 
   return makeColorTex(c, 1, 1, aniso);
 }

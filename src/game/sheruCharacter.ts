@@ -176,17 +176,27 @@ const FRAGMENT_SHADER = `
       uv.x += (sin(uTime * 52.0 + uv.y * 30.0) * 0.02 * uGlitch) * band;
     }
 
-    // Smooth dual-texture cross-fade between poses/angles (ZERO jarring pops!)
-    vec4 sA = keyColor(uMapA, uv);
-    vec4 sB = keyColor(uMapB, uv);
-    float alpha = mix(sA.a, sB.a, uBlend);
+    // Smooth dual-texture cross-fade — skip second fetch when settled (2x faster on mobile GPUs!)
+    vec4 s;
+    if (uBlend >= 0.995) {
+      s = keyColor(uMapB, uv);
+    } else if (uBlend <= 0.005) {
+      s = keyColor(uMapA, uv);
+    } else {
+      vec4 sA = keyColor(uMapA, uv);
+      vec4 sB = keyColor(uMapB, uv);
+      float w = smoothstep(0.0, 1.0, uBlend);
+      float aMix = mix(sA.a, sB.a, w);
+      vec3 cMix = mix(sA.rgb * sA.a, sB.rgb * sB.a, w) / max(0.001, aMix);
+      s = vec4(cMix, aMix);
+    }
+    float alpha = s.a;
     if (alpha < 0.08) discard;
-
-    vec3 col = mix(sA.rgb * sA.a, sB.rgb * sB.a, uBlend) / max(0.001, alpha);
+    vec3 col = s.rgb;
 
     // Moody horror shading + dynamic flashlight pool
     float lum = dot(col, vec3(0.299, 0.587, 0.114));
-    vec3 darkCol = col * mix(vec3(0.27, 0.29, 0.37), vec3(1.06, 0.99, 0.93), uLight) * vCurveShade;
+    vec3 darkCol = col * mix(vec3(0.28, 0.30, 0.38), vec3(1.08, 1.01, 0.94), uLight) * vCurveShade;
 
     // Eerie crimson predator rim light when actively chasing
     float edgeRim = smoothstep(0.32, 0.95, abs((vUv.x - 0.5) * 2.0));
@@ -214,7 +224,8 @@ type PoseKey = 'idle' | 'walk' | 'side' | 'back' | 'chase';
 
 export function createSheruCharacter(
   contactShadowTex: THREE.Texture,
-  aniso: number
+  aniso: number,
+  compact = false
 ): SheruCharacterEntity {
   const group = new THREE.Group();
   const loader = new THREE.TextureLoader();
@@ -236,10 +247,12 @@ export function createSheruCharacter(
     chase: loadTex(SHERU_CHASE_IMG),
   };
 
-  // Towering 2.48m (~8'1") alpha boss silhouette with rich subdivisions for smooth skeletal bending!
+  // Towering 2.48m (~8'1") alpha boss silhouette with smooth skeletal subdivisions
   const charH = 2.48;
   const charW = charH * 0.75;
-  const bodyGeo = new THREE.PlaneGeometry(charW, charH, 28, 36);
+  const segX = compact ? 18 : 28;
+  const segY = compact ? 24 : 36;
+  const bodyGeo = new THREE.PlaneGeometry(charW, charH, segX, segY);
   bodyGeo.translate(0, charH * 0.5, 0);
 
   const bodyMat = new THREE.ShaderMaterial({
@@ -369,7 +382,7 @@ export function createSheruCharacter(
       bodyMat.uniforms.uMapB.value = textures[nextPose];
     }
     if (blend < 1) {
-      blend = Math.min(1, blend + dt * 5.8);
+      blend = Math.min(1, blend + dt * 6.4);
     }
     // Only apply horizontal mirror on side profile angle flips
     if (desiredPose === 'side') {
