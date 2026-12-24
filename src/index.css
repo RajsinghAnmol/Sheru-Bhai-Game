@@ -1,0 +1,48 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Cinzel", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background-color: #0d0c0e;
+    color: #f6f2e9;
+    font-family: var(--font-sans);
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: none;
+    overscroll-behavior: none;
+  }
+}
+
+.film-scanlines {
+  background:
+    radial-gradient(circle at center, transparent 54%, rgba(0, 0, 0, 0.56) 100%),
+    repeating-linear-gradient(
+      to bottom,
+      rgba(255, 255, 255, 0) 0px,
+      rgba(255, 255, 255, 0) 2px,
+      rgba(0, 0, 0, 0.055) 3px
+    );
+}
+
+.wardrobe-slats {
+  background: repeating-linear-gradient(
+    90deg,
+    rgba(6, 4, 3, 0.96) 0px,
+    rgba(6, 4, 3, 0.96) 28px,
+    transparent 28px,
+    transparent 44px
+  );
+  box-shadow: inset 0 0 150px #000;
+}

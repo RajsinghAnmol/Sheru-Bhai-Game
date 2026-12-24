@@ -1,0 +1,6 @@
+{
+  "name": "Sheru Ki Raat",
+  "description": "3D survival horror-comedy featuring the hyper-detailed alpha white lion boss Sheru Bhai inside the 12-wing Sheru Mahal estate, playable on phone and PC.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
